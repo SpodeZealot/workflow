@@ -270,6 +270,30 @@ export function createCloudflareD1WorkflowStore(
             state.updatedAt,
           ],
         ),
+        ...(args.timer
+          ? [
+              statement(
+                `
+                  insert into ${tables.timers} (
+                    run_id,
+                    signal_id,
+                    workflow_id,
+                    workflow_version,
+                    wake_at
+                  )
+                  values (?, ?, ?, ?, ?)
+                  on conflict (run_id, signal_id) do nothing
+                `,
+                [
+                  state.runId,
+                  args.timer.signalId,
+                  state.workflowId,
+                  state.workflowVersion ?? null,
+                  args.timer.wakeAt,
+                ],
+              ),
+            ]
+          : []),
       ])
     },
 

@@ -145,6 +145,18 @@ export function inMemoryWorkflowExecutionStore(): InMemoryWorkflowExecutionStore
       const state = cloneRunState(args.state)
       runStates.set(state.runId, state)
       setRun(executionFromRunState(state, runs.get(state.runId)?.lease))
+      if (args.timer) {
+        const key = timerKey(state.runId, args.timer.signalId)
+        if (!timers.has(key)) {
+          timers.set(key, {
+            runId: state.runId,
+            workflowId: state.workflowId,
+            workflowVersion: state.workflowVersion,
+            wakeAt: args.timer.wakeAt,
+            signalId: args.timer.signalId,
+          })
+        }
+      }
     },
 
     async deleteRun(runId: RunId, _reason: DeleteReason) {

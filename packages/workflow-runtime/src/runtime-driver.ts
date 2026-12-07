@@ -1,5 +1,5 @@
 import { createWorkflowTelemetry, runWorkflow } from '@tanstack/workflow-core'
-import { createRunStoreAdapter } from './run-store-adapter'
+import { createRunStoreAdapter, timerFromRunState } from './run-store-adapter'
 import type {
   AnyWorkflowDefinition,
   WorkflowEvent,
@@ -879,16 +879,11 @@ async function syncTimerFromRunState<
     { workflowId, runId },
     () => config.store.loadRunState(runId),
   )
-  const waitingFor = state?.waitingFor
-  const deadline = waitingFor?.deadline
-  if (
-    !state ||
-    waitingFor?.signalName !== '__timer' ||
-    deadline === undefined
-  ) {
-    return
-  }
+  const timer = state ? timerFromRunState(state) : undefined
+  if (!state || !timer) return
 
+  // Stores that save `timer` with the state already have this row. Scheduling
+  // it again keeps stores that ignore `timer` working.
   await traceStoreOperation(
     telemetry,
     'store.schedule_timer',
@@ -898,8 +893,8 @@ async function syncTimerFromRunState<
         runId,
         workflowId,
         workflowVersion: state.workflowVersion,
-        wakeAt: deadline,
-        signalId: `timer:${runId}:${waitingFor.stepId}:${deadline}`,
+        wakeAt: timer.wakeAt,
+        signalId: timer.signalId,
         now,
       }),
   )

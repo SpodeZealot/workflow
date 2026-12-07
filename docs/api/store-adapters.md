@@ -26,6 +26,15 @@ The runtime store contract includes:
 Adapter authors should run the shared contract tests from
 `@tanstack/workflow-runtime`.
 
+### Timer wake-ups
+
+When a run pauses on `sleep`, `sleepUntil` or a yield, `saveRunState` receives
+the wake-up as `timer`. Save it in the same write as the state, and keep an
+existing timer with the same `signalId`. A worker that stops after this write
+still leaves a timer for `sweep()` to deliver. The runtime also calls
+`scheduleTimer` after the run pauses, so stores that ignore `timer` still wake
+runs, without that guarantee.
+
 ### Timer claims
 
 `claimDueTimers` returns at most `limit` due timers. Stores persist a claim

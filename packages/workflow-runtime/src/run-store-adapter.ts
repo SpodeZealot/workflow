@@ -22,7 +22,7 @@ export function createRunStoreAdapter(
 
     setRunState(_runId: string, state: RunState) {
       return traceStoreOperation(telemetry, 'store.save_run_state', () =>
-        store.saveRunState({ state }),
+        store.saveRunState({ state, timer: timerFromRunState(state) }),
       )
     },
 
@@ -59,6 +59,21 @@ export function createRunStoreAdapter(
       ? (runId, fromIndex, onEvent) =>
           store.subscribeEvents!(runId, fromIndex, onEvent)
       : undefined,
+  }
+}
+
+// The wake-up a paused `__timer` wait needs. Its ID names the exact wait.
+export function timerFromRunState(state: RunState) {
+  const waitingFor = state.waitingFor
+  if (
+    waitingFor?.signalName !== '__timer' ||
+    waitingFor.deadline === undefined
+  ) {
+    return undefined
+  }
+  return {
+    signalId: `timer:${state.runId}:${waitingFor.stepId}:${waitingFor.deadline}`,
+    wakeAt: waitingFor.deadline,
   }
 }
 

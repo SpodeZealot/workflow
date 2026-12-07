@@ -292,6 +292,8 @@ export interface RunTimeline {
 
 export interface SaveRunStateArgs {
   state: RunState
+  /** Wake-up for the state's `__timer` wait, saved in the same write. */
+  timer?: Pick<ScheduleTimerArgs, 'signalId' | 'wakeAt'>
 }
 
 export interface WorkflowRunStoreAdapterStore {

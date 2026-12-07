@@ -240,6 +240,25 @@ export function createDrizzlePostgresWorkflowStore(
             created_at = excluded.created_at,
             updated_at = excluded.updated_at
         `)
+        if (args.timer) {
+          await tx.execute(sql`
+            insert into ${tableSql.timers} (
+              run_id,
+              signal_id,
+              workflow_id,
+              workflow_version,
+              wake_at
+            )
+            values (
+              ${state.runId},
+              ${args.timer.signalId},
+              ${state.workflowId},
+              ${state.workflowVersion ?? null},
+              ${args.timer.wakeAt}
+            )
+            on conflict (run_id, signal_id) do nothing
+          `)
+        }
       })
     },
 

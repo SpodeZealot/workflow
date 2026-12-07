@@ -312,6 +312,36 @@ export function runWorkflowExecutionStoreContractTests(
       ).not.toContain('a')
     })
 
+    it('saves the wake-up of a paused timer wait with the run state', async () => {
+      const store = await options.createStore()
+      const runStore = createRunStoreAdapter(store)
+      const paused = {
+        runId: 'run-1',
+        workflowId: 'timer-workflow',
+        status: 'paused' as const,
+        input: {},
+        waitingFor: { stepId: 'nap', signalName: '__timer', deadline: 100 },
+        createdAt: 0,
+        updatedAt: 1,
+      }
+      const claim = { now: 100, limit: 10, leaseOwner: 'worker-a', leaseMs: 50 }
+
+      await runStore.setRunState('run-1', paused)
+      expect(await store.claimDueTimers(claim)).toMatchObject([
+        { runId: 'run-1', workflowId: 'timer-workflow', wakeAt: 100 },
+      ])
+
+      // Saving the same wait again keeps the active claim.
+      await runStore.setRunState('run-1', paused)
+      expect(
+        await store.claimDueTimers({
+          ...claim,
+          now: 110,
+          leaseOwner: 'worker-b',
+        }),
+      ).toEqual([])
+    })
+
     it('delivers signals idempotently and marks the run ready', async () => {
       const store = await options.createStore()
       await store.saveRunState({

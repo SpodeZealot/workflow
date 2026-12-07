@@ -311,6 +311,52 @@ describe('workflow runtime driver', () => {
     })
   })
 
+  it('wakes a sleeping run when its worker stops before scheduling the timer', async () => {
+    const store = inMemoryWorkflowExecutionStore()
+    const workflow = createWorkflow({ id: 'stopped-sleeper' }).handler(
+      async (ctx) => {
+        await ctx.sleepUntil(100)
+        return { awoke: true }
+      },
+    )
+    const workflows = { 'stopped-sleeper': { load: async () => workflow } }
+    // The worker stops for good at scheduleTimer: no later store call settles.
+    let stopped = false
+    const worker = Object.fromEntries(
+      Object.entries(store).map(([name, value]) => [
+        name,
+        typeof value === 'function'
+          ? (...args: Array<unknown>) => {
+              if (name === 'scheduleTimer') stopped = true
+              return stopped
+                ? new Promise(() => {})
+                : (value as (...args: Array<unknown>) => unknown).apply(
+                    store,
+                    args,
+                  )
+            }
+          : value,
+      ]),
+    ) as typeof store
+
+    void defineWorkflowRuntime({ store: worker, workflows }).startRun({
+      workflowId: 'stopped-sleeper',
+      runId: 'stopped-sleeper:1',
+      input: {},
+      now: 0,
+      leaseMs: 1,
+    })
+    await vi.waitFor(() => expect(stopped).toBe(true))
+    // Let the stopped worker's lease expire.
+    await new Promise((resolve) => setTimeout(resolve, 5))
+
+    const swept = await defineWorkflowRuntime({ store, workflows }).sweep({
+      now: 100,
+    })
+
+    expect(swept.timers.map((timer) => timer.kind)).toEqual(['completed'])
+  })
+
   it('automatically yields before fresh step work when the runtime deadline is exhausted', async () => {
     const store = inMemoryWorkflowExecutionStore()
     let executions = 0
