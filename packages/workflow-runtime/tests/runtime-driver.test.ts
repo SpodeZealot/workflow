@@ -311,6 +311,46 @@ describe('workflow runtime driver', () => {
     })
   })
 
+  it('delivers a timer again when its worker stops before the run records it', async () => {
+    const store = inMemoryWorkflowExecutionStore()
+    const workflow = createWorkflow({ id: 'interrupted-timer' }).handler(
+      async (ctx) => {
+        await ctx.sleepUntil(100)
+        return { awoke: true }
+      },
+    )
+    const workflows = { 'interrupted-timer': { load: async () => workflow } }
+    const runtime = defineWorkflowRuntime({ store, workflows })
+    await runtime.startRun({
+      workflowId: 'interrupted-timer',
+      runId: 'interrupted-timer:1',
+      input: {},
+    })
+
+    // The sweeping worker stops for good when it records the wake-up.
+    let stopped = false
+    const halted = new Promise<never>(() => {})
+    const workerStore: typeof store = {
+      ...store,
+      appendEvents: (args) => {
+        if (args.events[0]?.type === 'SIGNAL_RESOLVED') stopped = true
+        return stopped ? halted : store.appendEvents(args)
+      },
+      heartbeatRunLease: (args) =>
+        stopped ? halted : store.heartbeatRunLease(args),
+    }
+    void defineWorkflowRuntime({ store: workerStore, workflows }).sweep({
+      now: 100,
+    })
+    await vi.waitFor(() => expect(stopped).toBe(true))
+
+    // Another worker sweeps after the stopped worker's lease expires.
+    const swept = await runtime.sweep({ now: Date.now() + 60_000 })
+
+    expect(swept.recovered.map((run) => run.kind)).toEqual(['paused'])
+    expect(swept.timers.map((timer) => timer.kind)).toEqual(['completed'])
+  })
+
   it('automatically yields before fresh step work when the runtime deadline is exhausted', async () => {
     const store = inMemoryWorkflowExecutionStore()
     let executions = 0

@@ -312,6 +312,41 @@ export function runWorkflowExecutionStoreContractTests(
       ).not.toContain('a')
     })
 
+    it('delivers a timer again after it is scheduled again', async () => {
+      const store = await options.createStore()
+      const paused = {
+        runId: 'run-1',
+        workflowId: 'timer-workflow',
+        status: 'paused' as const,
+        input: {},
+        waitingFor: { stepId: 'nap', signalName: '__timer', deadline: 100 },
+        createdAt: 0,
+        updatedAt: 0,
+      }
+      const timer = {
+        runId: 'run-1',
+        workflowId: 'timer-workflow',
+        wakeAt: 100,
+        signalId: 'timer-1',
+        now: 1,
+      }
+      const delivery = {
+        runId: 'run-1',
+        delivery: { signalId: 'timer-1', name: '__timer', payload: undefined },
+        now: 100,
+      }
+
+      await store.saveRunState({ state: paused })
+      await store.scheduleTimer(timer)
+      expect((await store.deliverSignal(delivery)).kind).toBe('delivered')
+
+      // The run never recorded the wake-up, so recovery pauses it on the same
+      // wait and schedules the same timer again.
+      await store.saveRunState({ state: paused })
+      await store.scheduleTimer(timer)
+      expect((await store.deliverSignal(delivery)).kind).toBe('delivered')
+    })
+
     it('delivers signals idempotently and marks the run ready', async () => {
       const store = await options.createStore()
       await store.saveRunState({

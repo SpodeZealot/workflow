@@ -26,6 +26,13 @@ The runtime store contract includes:
 Adapter authors should run the shared contract tests from
 `@tanstack/workflow-runtime`.
 
+### Timer scheduling
+
+`scheduleTimer` also clears the signal delivery record for its `signalId`.
+The runtime schedules a timer again only when a run is waiting on it, so an
+earlier delivery of that timer never reached the run's event log. Clearing
+the record lets `sweep()` deliver it again.
+
 ### Timer claims
 
 `claimDueTimers` returns at most `limit` due timers. Stores persist a claim

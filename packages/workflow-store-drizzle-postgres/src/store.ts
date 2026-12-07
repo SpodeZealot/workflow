@@ -471,6 +471,12 @@ export function createDrizzlePostgresWorkflowStore(
             lease_owner = null,
             lease_expires_at = null
         `)
+        // A timer scheduled again was never resolved, so let it be delivered.
+        await tx.execute(sql`
+          delete from ${tableSql.signalDeliveries}
+          where run_id = ${args.runId}
+            and signal_id = ${args.signalId}
+        `)
         await tx.execute(sql`
           update ${tableSql.runs}
           set

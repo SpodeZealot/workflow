@@ -537,6 +537,11 @@ export function createCloudflareD1WorkflowStore(
           `,
           [args.wakeAt, args.now, args.runId],
         ),
+        // A timer scheduled again was never resolved, so let it be delivered.
+        statement(
+          `delete from ${tables.signalDeliveries} where run_id = ? and signal_id = ?`,
+          [args.runId, args.signalId],
+        ),
       ])
     },
 

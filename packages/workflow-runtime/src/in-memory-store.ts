@@ -295,6 +295,8 @@ export function inMemoryWorkflowExecutionStore(): InMemoryWorkflowExecutionStore
         wakeAt: args.wakeAt,
         signalId: args.signalId,
       })
+      // A timer scheduled again was never resolved, so let it be delivered.
+      signalDeliveries.delete(signalKey(args.runId, args.signalId))
       updateRun(args.runId, (run) => ({
         ...run,
         wakeAt: args.wakeAt,
