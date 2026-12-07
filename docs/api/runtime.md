@@ -169,6 +169,11 @@ await runtime.deliverSignal({
 
 Use stable `signalId` values so webhook retries are idempotent.
 
+A delivery that arrives while another worker still holds the run returns
+`not-claimable` and is not consumed. Retry it with the same `signalId`.
+`deliverApproval` behaves the same way, and `sweep()` retries such timers on its
+next pass.
+
 ## `runtime.deliverApproval`
 
 Delivers an approval decision and resumes the run.

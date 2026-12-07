@@ -420,6 +420,70 @@ export function runWorkflowExecutionStoreContractTests(
       expect(duplicate.kind).toBe('duplicate')
     })
 
+    it('defers deliveries while the worker that paused the run holds it', async () => {
+      const store = await options.createStore()
+      const pause = async (
+        runId: string,
+        waits: { waitingFor?: { signalName: string } } & {
+          pendingApproval?: { approvalId: string; title: string }
+        },
+      ) => {
+        await store.createRun({ runId, workflowId: 'wf', input: {}, now: 0 })
+        await store.claimRun({
+          runId,
+          leaseOwner: 'worker-a',
+          leaseMs: 50,
+          now: 0,
+        })
+        await store.saveRunState({
+          state: {
+            runId,
+            workflowId: 'wf',
+            status: 'paused',
+            input: {},
+            ...waits,
+            createdAt: 0,
+            updatedAt: 1,
+          },
+        })
+      }
+      await pause('signal-run', { waitingFor: { signalName: 'go' } })
+      await pause('approval-run', {
+        pendingApproval: { approvalId: 'approval-1', title: 'Approve?' },
+      })
+      const signal = {
+        runId: 'signal-run',
+        delivery: { signalId: 'signal-1', name: 'go', payload: {} },
+      }
+      const approval = {
+        runId: 'approval-run',
+        approval: { approvalId: 'approval-1', approved: true },
+      }
+
+      expect(await store.deliverSignal({ ...signal, now: 10 })).toMatchObject({
+        kind: 'not-claimable',
+        run: { status: 'paused' },
+      })
+      expect(
+        await store.deliverApproval({ ...approval, now: 10 }),
+      ).toMatchObject({ kind: 'not-claimable', run: { status: 'paused' } })
+
+      await store.releaseRunLease({
+        runId: 'signal-run',
+        leaseOwner: 'worker-a',
+      })
+      await store.releaseRunLease({
+        runId: 'approval-run',
+        leaseOwner: 'worker-a',
+      })
+      expect((await store.deliverSignal({ ...signal, now: 11 })).kind).toBe(
+        'delivered',
+      )
+      expect((await store.deliverApproval({ ...approval, now: 11 })).kind).toBe(
+        'delivered',
+      )
+    })
+
     it('claims due schedule buckets deterministically', async () => {
       const store = await options.createStore()
       await store.upsertSchedule({

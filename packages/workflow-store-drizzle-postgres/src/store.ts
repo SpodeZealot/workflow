@@ -542,6 +542,9 @@ export function createDrizzlePostgresWorkflowStore(
         if (!isRunWaitingForSignal(run, args.delivery)) {
           return { kind: 'not-waiting', run }
         }
+        if (isRunLeased(run, args.now)) {
+          return { kind: 'not-claimable', run }
+        }
 
         const inserted = await insertSignalDelivery(
           tx,
@@ -596,6 +599,9 @@ export function createDrizzlePostgresWorkflowStore(
 
         if (!isRunWaitingForApproval(run, args.approval)) {
           return { kind: 'not-waiting', run }
+        }
+        if (isRunLeased(run, args.now)) {
+          return { kind: 'not-claimable', run }
         }
 
         const inserted = await insertSignalDelivery(
@@ -1151,6 +1157,12 @@ function signalAwaitableMatches(
       awaitable.stepId === undefined ||
       awaitable.stepId === delivery.stepId)
   )
+}
+
+// A run still held by the worker that paused it can't be claimed yet.
+// Consuming a delivery then would leave no worker to resume the run.
+function isRunLeased(run: WorkflowExecution, now: number) {
+  return run.lease !== undefined && run.lease.expiresAt > now
 }
 
 function isRunWaitingForApproval(

@@ -77,7 +77,12 @@ export default {
           runtime,
           await readJson<PaymentSignalBody>(request),
         )
-        return json(result, result.kind === 'version-mismatch' ? 503 : 200)
+        return json(
+          result,
+          result.kind === 'version-mismatch' || result.kind === 'not-claimable'
+            ? 503
+            : 200,
+        )
       }
 
       if (url.pathname === '/sweep' && request.method === 'POST') {

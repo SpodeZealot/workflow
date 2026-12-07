@@ -598,6 +598,9 @@ export function createCloudflareD1WorkflowStore(
       if (run.waitingFor?.signalName !== args.delivery.name) {
         return { kind: 'not-waiting', run }
       }
+      if (isRunLeased(run, args.now)) {
+        return { kind: 'not-claimable', run }
+      }
 
       const inserted = await insertSignalDelivery(
         db,
@@ -651,6 +654,9 @@ export function createCloudflareD1WorkflowStore(
 
       if (run.pendingApproval?.approvalId !== args.approval.approvalId) {
         return { kind: 'not-waiting', run }
+      }
+      if (isRunLeased(run, args.now)) {
+        return { kind: 'not-claimable', run }
       }
 
       const inserted = await insertSignalDelivery(
@@ -1036,6 +1042,12 @@ async function execute(
     .prepare(sql)
     .bind(...params)
     .run()
+}
+
+// A run still held by the worker that paused it can't be claimed yet.
+// Consuming a delivery then would leave no worker to resume the run.
+function isRunLeased(run: WorkflowExecution, now: number) {
+  return run.lease !== undefined && run.lease.expiresAt > now
 }
 
 async function executeMany(

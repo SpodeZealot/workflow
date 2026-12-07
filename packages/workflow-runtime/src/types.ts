@@ -175,6 +175,7 @@ export type DeliverSignalResult =
   | { kind: 'delivered'; run: WorkflowExecution }
   | { kind: 'duplicate'; run: WorkflowExecution }
   | { kind: 'not-waiting'; run: WorkflowExecution }
+  | { kind: 'not-claimable'; run: WorkflowExecution }
   | { kind: 'not-found' }
 
 export interface DeliverApprovalArgs {
@@ -187,6 +188,7 @@ export type DeliverApprovalResult =
   | { kind: 'delivered'; run: WorkflowExecution }
   | { kind: 'duplicate'; run: WorkflowExecution }
   | { kind: 'not-waiting'; run: WorkflowExecution }
+  | { kind: 'not-claimable'; run: WorkflowExecution }
   | { kind: 'not-found' }
 
 export type WorkflowOverlapPolicy =

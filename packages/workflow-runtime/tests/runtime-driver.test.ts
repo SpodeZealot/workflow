@@ -311,6 +311,73 @@ describe('workflow runtime driver', () => {
     })
   })
 
+  it('defers a signal that arrives before the pausing worker releases the run', async () => {
+    const store = inMemoryWorkflowExecutionStore()
+    const workflow = createWorkflow({ id: 'early-signal' }).handler((ctx) =>
+      ctx.waitForEvent<number>('go', { id: 'go' }),
+    )
+    const runtime = defineWorkflowRuntime({
+      store,
+      workflows: { 'early-signal': { load: async () => workflow } },
+    })
+    const deliver = () =>
+      runtime.deliverSignal({
+        runId: 'early-signal:1',
+        stepId: 'go',
+        signalId: 'go-1',
+        name: 'go',
+        payload: 1,
+      })
+    // The signal arrives after the run is saved as paused, before the
+    // worker that paused it releases its lease.
+    const releaseRunLease = store.releaseRunLease
+    let early: Awaited<ReturnType<typeof deliver>> | undefined
+    store.releaseRunLease = async (args) => {
+      early ??= await deliver()
+      return releaseRunLease(args)
+    }
+
+    await runtime.startRun({
+      workflowId: 'early-signal',
+      runId: 'early-signal:1',
+      input: {},
+    })
+    const retried = await deliver()
+
+    expect(early?.kind).toBe('not-claimable')
+    expect(retried.kind).toBe('completed')
+  })
+
+  it('retries a timer that fires before the pausing worker releases the run', async () => {
+    const store = inMemoryWorkflowExecutionStore()
+    const workflow = createWorkflow({ id: 'early-timer' }).handler(
+      async (ctx) => {
+        await ctx.sleepUntil(100)
+        return { awoke: true }
+      },
+    )
+    const runtime = defineWorkflowRuntime({
+      store,
+      workflows: { 'early-timer': { load: async () => workflow } },
+    })
+    const releaseRunLease = store.releaseRunLease
+    let early: Awaited<ReturnType<typeof runtime.sweep>> | undefined
+    store.releaseRunLease = async (args) => {
+      early ??= await runtime.sweep({ now: 100 })
+      return releaseRunLease(args)
+    }
+
+    await runtime.startRun({
+      workflowId: 'early-timer',
+      runId: 'early-timer:1',
+      input: {},
+    })
+    const retried = await runtime.sweep({ now: 100 })
+
+    expect(early?.timers.map((timer) => timer.kind)).toEqual(['not-claimable'])
+    expect(retried.timers.map((timer) => timer.kind)).toEqual(['completed'])
+  })
+
   it('automatically yields before fresh step work when the runtime deadline is exhausted', async () => {
     const store = inMemoryWorkflowExecutionStore()
     let executions = 0

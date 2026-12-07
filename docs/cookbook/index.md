@@ -203,7 +203,12 @@ export async function POST(request: Request) {
 
   return Response.json(
     { kind: result.kind },
-    { status: result.kind === 'version-mismatch' ? 503 : 200 },
+    {
+      status:
+        result.kind === 'version-mismatch' || result.kind === 'not-claimable'
+          ? 503
+          : 200,
+    },
   )
 }
 ```

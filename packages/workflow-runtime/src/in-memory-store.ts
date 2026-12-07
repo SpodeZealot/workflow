@@ -348,6 +348,9 @@ export function inMemoryWorkflowExecutionStore(): InMemoryWorkflowExecutionStore
       if (!isRunWaitingForSignal(run, args.delivery)) {
         return { kind: 'not-waiting', run }
       }
+      if (isRunLeased(run, args.now)) {
+        return { kind: 'not-claimable', run }
+      }
 
       signalDeliveries.set(key, true)
       timers.delete(timerKey(args.runId, args.delivery.signalId))
@@ -373,6 +376,9 @@ export function inMemoryWorkflowExecutionStore(): InMemoryWorkflowExecutionStore
       if (signalDeliveries.has(key)) return { kind: 'duplicate', run }
       if (!isRunWaitingForApproval(run, args.approval)) {
         return { kind: 'not-waiting', run }
+      }
+      if (isRunLeased(run, args.now)) {
+        return { kind: 'not-claimable', run }
       }
 
       signalDeliveries.set(key, true)
@@ -542,6 +548,12 @@ function canClaim(
 
 function isTerminal(status: WorkflowExecution['status']) {
   return status === 'finished' || status === 'errored' || status === 'aborted'
+}
+
+// A run still held by the worker that paused it can't be claimed yet.
+// Consuming a delivery then would leave no worker to resume the run.
+function isRunLeased(run: WorkflowExecution, now: number) {
+  return run.lease !== undefined && run.lease.expiresAt > now
 }
 
 function isRunWaitingForSignal(
