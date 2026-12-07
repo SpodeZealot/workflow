@@ -619,12 +619,19 @@ export function createCloudflareD1WorkflowStore(
         [args.runId, args.delivery.signalId],
       )
 
+      // Same lease rule as claimRun, checked in the update itself.
+      const claimable = args.claim
+        ? '(lease_owner is null or lease_owner = ? or lease_expires_at <= ?)'
+        : '0'
+      const claimParams = args.claim ? [args.claim.leaseOwner, args.now] : []
       const rows = await query<RunRow>(
         db,
         `
           update ${tables.runs}
           set
-            status = 'queued',
+            status = case when ${claimable} then 'running' else 'queued' end,
+            lease_owner = case when ${claimable} then ? else lease_owner end,
+            lease_expires_at = case when ${claimable} then ? else lease_expires_at end,
             awaiting = null,
             waiting_for = null,
             pending_approval = null,
@@ -633,7 +640,15 @@ export function createCloudflareD1WorkflowStore(
           where run_id = ?
           returning *
         `,
-        [args.now, args.runId],
+        [
+          ...claimParams,
+          ...claimParams,
+          args.claim?.leaseOwner ?? null,
+          ...claimParams,
+          args.claim ? args.now + args.claim.leaseMs : null,
+          args.now,
+          args.runId,
+        ],
       )
 
       return { kind: 'delivered', run: runFromRow(rows[0]!) }

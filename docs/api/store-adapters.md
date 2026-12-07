@@ -33,6 +33,15 @@ The runtime schedules a timer again only when a run is waiting on it, so an
 earlier delivery of that timer never reached the run's event log. Clearing
 the record lets `sweep()` deliver it again.
 
+### Timer deliveries
+
+The runtime passes `claim` to `deliverSignal` when it delivers a timer. Set the
+run to `running` and give `claim.leaseOwner` the lease in the same write as the
+delivery, unless another owner holds an unexpired lease. A worker that stops
+right after the delivery then leaves a leased run, which `sweep()` recovers
+once the lease expires. Stores that ignore `claim` mark the run `queued` as
+before.
+
 ### Timer claims
 
 `claimDueTimers` returns at most `limit` due timers. Stores persist a claim

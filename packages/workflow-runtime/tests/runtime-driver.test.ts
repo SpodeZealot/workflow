@@ -351,6 +351,46 @@ describe('workflow runtime driver', () => {
     expect(swept.timers.map((timer) => timer.kind)).toEqual(['completed'])
   })
 
+  it('recovers a run when claiming it after a timer delivery fails', async () => {
+    const store = inMemoryWorkflowExecutionStore()
+    const workflow = createWorkflow({ id: 'unclaimed-timer' }).handler(
+      async (ctx) => {
+        await ctx.sleepUntil(100)
+        return { awoke: true }
+      },
+    )
+    let failNextClaim = false
+    const flakyStore: typeof store = {
+      ...store,
+      claimRun: async (args) => {
+        if (failNextClaim) {
+          failNextClaim = false
+          throw new Error('connection reset')
+        }
+        return store.claimRun(args)
+      },
+    }
+    const runtime = defineWorkflowRuntime({
+      store: flakyStore,
+      workflows: { 'unclaimed-timer': { load: async () => workflow } },
+    })
+    await runtime.startRun({
+      workflowId: 'unclaimed-timer',
+      runId: 'unclaimed-timer:1',
+      input: {},
+    })
+
+    failNextClaim = true
+    await expect(runtime.sweep({ now: 100 })).rejects.toThrow(
+      'connection reset',
+    )
+    // A later sweep, after the delivering worker's lease expires.
+    const swept = await runtime.sweep({ now: Date.now() + 60_000 })
+
+    expect(swept.recovered.map((run) => run.kind)).toEqual(['paused'])
+    expect(swept.timers.map((timer) => timer.kind)).toEqual(['completed'])
+  })
+
   it('automatically yields before fresh step work when the runtime deadline is exhausted', async () => {
     const store = inMemoryWorkflowExecutionStore()
     let executions = 0

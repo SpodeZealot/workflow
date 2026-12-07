@@ -347,6 +347,61 @@ export function runWorkflowExecutionStoreContractTests(
       expect((await store.deliverSignal(delivery)).kind).toBe('delivered')
     })
 
+    it('claims the run in the same write as a delivery', async () => {
+      const store = await options.createStore()
+      const pause = (runId: string) =>
+        store.saveRunState({
+          state: {
+            runId,
+            workflowId: 'timer-workflow',
+            status: 'paused',
+            input: {},
+            waitingFor: { stepId: 'nap', signalName: '__timer', deadline: 100 },
+            createdAt: 0,
+            updatedAt: 0,
+          },
+        })
+      const deliver = (runId: string) =>
+        store.deliverSignal({
+          runId,
+          delivery: {
+            signalId: 'timer-1',
+            name: '__timer',
+            payload: undefined,
+          },
+          now: 100,
+          claim: { leaseOwner: 'worker-a', leaseMs: 50 },
+        })
+
+      await pause('free')
+      expect(await deliver('free')).toMatchObject({
+        kind: 'delivered',
+        run: {
+          status: 'running',
+          lease: { owner: 'worker-a', expiresAt: 150 },
+        },
+      })
+
+      // Another owner's unexpired lease is kept.
+      await store.createRun({
+        runId: 'held',
+        workflowId: 'timer-workflow',
+        input: {},
+        now: 0,
+      })
+      await store.claimRun({
+        runId: 'held',
+        leaseOwner: 'worker-b',
+        leaseMs: 500,
+        now: 0,
+      })
+      await pause('held')
+      expect(await deliver('held')).toMatchObject({
+        kind: 'delivered',
+        run: { status: 'queued', lease: { owner: 'worker-b' } },
+      })
+    })
+
     it('delivers signals idempotently and marks the run ready', async () => {
       const store = await options.createStore()
       await store.saveRunState({

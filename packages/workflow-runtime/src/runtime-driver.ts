@@ -289,6 +289,8 @@ async function deliverSignalFromRuntime<
     args.minYieldRemainingMs,
   )
   const leaseMs = resolveLeaseMs(config, args.leaseMs)
+  const leaseOwner =
+    args.leaseOwner ?? createLeaseOwner(`runtime:${args.runId}`)
   const prepared = await prepareRunDelivery(config, telemetry, args.runId)
   if (prepared.rejected) return prepared.rejected
   const delivery = {
@@ -307,6 +309,9 @@ async function deliverSignalFromRuntime<
         runId: args.runId,
         delivery,
         now,
+        // A timer delivery takes the run lease in the same write, so a worker
+        // that stops before driving the run leaves it for stale-run recovery.
+        claim: { leaseOwner, leaseMs },
       }),
   )
   if (delivered.kind !== 'delivered') {
@@ -321,7 +326,7 @@ async function deliverSignalFromRuntime<
     runId: args.runId,
     signalDelivery: delivery,
     now,
-    leaseOwner: args.leaseOwner,
+    leaseOwner,
     leaseMs,
     threadId: args.threadId,
     includeEvents: args.includeEvents,

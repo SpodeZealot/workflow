@@ -169,6 +169,9 @@ export interface DeliverSignalArgs<TPayload = unknown> {
   runId: RunId
   delivery: SignalDelivery<TPayload>
   now: number
+  /** Claim the run for this owner in the same write as the delivery,
+   *  unless another owner holds an unexpired lease. */
+  claim?: { leaseOwner: LeaseOwner; leaseMs: number }
 }
 
 export type DeliverSignalResult =

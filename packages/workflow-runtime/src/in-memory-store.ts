@@ -353,9 +353,16 @@ export function inMemoryWorkflowExecutionStore(): InMemoryWorkflowExecutionStore
 
       signalDeliveries.set(key, true)
       timers.delete(timerKey(args.runId, args.delivery.signalId))
+      const claim =
+        args.claim && canClaim(run.lease, args.claim.leaseOwner, args.now)
+          ? args.claim
+          : undefined
       const updated = updateRun(args.runId, (current) => ({
         ...current,
-        status: 'queued',
+        status: claim ? 'running' : 'queued',
+        lease: claim
+          ? lease(claim.leaseOwner, claim.leaseMs, args.now)
+          : current.lease,
         awaiting: undefined,
         waitingFor: undefined,
         pendingApproval: undefined,

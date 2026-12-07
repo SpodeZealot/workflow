@@ -564,12 +564,23 @@ export function createDrizzlePostgresWorkflowStore(
             and signal_id = ${args.delivery.signalId}
         `)
 
+        // Same lease rule as claimRun, checked in the update itself.
+        const claimable = args.claim
+          ? sql`(lease_owner is null
+              or lease_owner = ${args.claim.leaseOwner}
+              or lease_expires_at <= ${args.now})`
+          : sql`false`
         const rows = await queryRows<RunRow>(
           tx,
           sql`
             update ${tableSql.runs}
             set
-              status = 'queued',
+              status = case when ${claimable} then 'running' else 'queued' end,
+              lease_owner = case when ${claimable}
+                then ${args.claim?.leaseOwner ?? null} else lease_owner end,
+              lease_expires_at = case when ${claimable}
+                then ${args.claim ? args.now + args.claim.leaseMs : null}
+                else lease_expires_at end,
               awaiting = null,
               waiting_for = null,
               pending_approval = null,
