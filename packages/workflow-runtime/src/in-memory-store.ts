@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/require-await -- In-memory implementation satisfies async storage contracts synchronously. */
 import { LogConflictError } from '@tanstack/workflow-core'
+import { RunLeaseLostError } from './types'
 import type {
   DeleteReason,
   RunState,
@@ -142,6 +143,11 @@ export function inMemoryWorkflowExecutionStore(): InMemoryWorkflowExecutionStore
     },
 
     async saveRunState(args: SaveRunStateArgs) {
+      assertLeaseOwner(
+        runs.get(args.state.runId),
+        args.state.runId,
+        args.leaseOwner,
+      )
       const state = cloneRunState(args.state)
       runStates.set(state.runId, state)
       setRun(executionFromRunState(state, runs.get(state.runId)?.lease))
@@ -161,6 +167,7 @@ export function inMemoryWorkflowExecutionStore(): InMemoryWorkflowExecutionStore
     },
 
     async appendEvents(args: AppendEventsArgs): Promise<AppendEventsResult> {
+      assertLeaseOwner(runs.get(args.runId), args.runId, args.leaseOwner)
       const log = logs.get(args.runId) ?? []
       if (log.length !== args.expectedNextIndex) {
         throw new LogConflictError(
@@ -530,6 +537,16 @@ function getStepId(event: WorkflowEvent) {
 
 function lease(owner: LeaseOwner, leaseMs: number, now: number): WorkflowLease {
   return { owner, expiresAt: now + leaseMs }
+}
+
+function assertLeaseOwner(
+  run: WorkflowExecution | undefined,
+  runId: RunId,
+  leaseOwner: LeaseOwner | undefined,
+) {
+  if (leaseOwner !== undefined && run?.lease?.owner !== leaseOwner) {
+    throw new RunLeaseLostError(runId, leaseOwner)
+  }
 }
 
 function canClaim(

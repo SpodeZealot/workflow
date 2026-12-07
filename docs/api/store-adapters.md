@@ -26,6 +26,14 @@ The runtime store contract includes:
 Adapter authors should run the shared contract tests from
 `@tanstack/workflow-runtime`.
 
+### Lease-fenced writes
+
+When `saveRunState` or `appendEvents` receives a `leaseOwner`, the store must
+apply the write only while that owner holds the run lease, and otherwise throw
+`RunLeaseLostError` from `@tanstack/workflow-runtime`. The check and the write
+must be atomic with respect to `claimRun` and `claimStaleRuns`. Writes without
+`leaseOwner` behave as before.
+
 ### Timer claims
 
 `claimDueTimers` returns at most `limit` due timers. Stores persist a claim

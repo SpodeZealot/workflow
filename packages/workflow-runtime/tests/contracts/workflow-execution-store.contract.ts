@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { LogConflictError, createWorkflow } from '@tanstack/workflow-core'
-import { createRunStoreAdapter, defineWorkflowRuntime } from '../../src'
+import {
+  RunLeaseLostError,
+  createRunStoreAdapter,
+  defineWorkflowRuntime,
+} from '../../src'
 import type { WorkflowExecutionStore } from '../../src'
 
 interface WorkflowExecutionStoreContractOptions {
@@ -179,6 +183,69 @@ export function runWorkflowExecutionStoreContractTests(
         run: { runId: 'run-1' },
         lease: { owner: 'worker-b', expiresAt: 251 },
       })
+    })
+
+    it('rejects lease-fenced run writes after another worker claims the run', async () => {
+      const store = await options.createStore()
+      await store.createRun({
+        runId: 'run-1',
+        workflowId: 'intent-process',
+        input: {},
+        now: 0,
+      })
+      await store.claimRun({
+        runId: 'run-1',
+        leaseOwner: 'worker-a',
+        leaseMs: 100,
+        now: 0,
+      })
+      const state = {
+        runId: 'run-1',
+        workflowId: 'intent-process',
+        status: 'running' as const,
+        input: {},
+        createdAt: 0,
+        updatedAt: 10,
+      }
+      await store.saveRunState({ state, leaseOwner: 'worker-a' })
+      await store.appendEvents({
+        runId: 'run-1',
+        expectedNextIndex: 0,
+        events: [{ type: 'CUSTOM', ts: 10, name: 'a', value: {} }],
+        leaseOwner: 'worker-a',
+      })
+
+      await store.claimStaleRuns({
+        now: 101,
+        limit: 10,
+        leaseOwner: 'worker-b',
+        leaseMs: 100,
+      })
+
+      await expect(
+        store.saveRunState({
+          state: { ...state, status: 'errored', updatedAt: 110 },
+          leaseOwner: 'worker-a',
+        }),
+      ).rejects.toBeInstanceOf(RunLeaseLostError)
+      await expect(
+        store.appendEvents({
+          runId: 'run-1',
+          expectedNextIndex: 1,
+          events: [{ type: 'CUSTOM', ts: 110, name: 'b', value: {} }],
+          leaseOwner: 'worker-a',
+        }),
+      ).rejects.toBeInstanceOf(RunLeaseLostError)
+
+      expect(await store.loadRunState('run-1')).toMatchObject({
+        status: 'running',
+        updatedAt: 10,
+      })
+      expect(await store.loadRun('run-1')).toMatchObject({
+        status: 'running',
+        lease: { owner: 'worker-b' },
+      })
+      expect(await store.readEvents({ runId: 'run-1' })).toHaveLength(1)
     })
 
     it('claims due timers once per active lease window', async () => {

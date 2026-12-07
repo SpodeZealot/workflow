@@ -1,5 +1,6 @@
 import { createWorkflowTelemetry, runWorkflow } from '@tanstack/workflow-core'
 import { createRunStoreAdapter } from './run-store-adapter'
+import { RunLeaseLostError } from './types'
 import type {
   AnyWorkflowDefinition,
   WorkflowEvent,
@@ -772,7 +773,24 @@ async function driveClaimedRun<
         }
       }
 
-      const runStore = createRunStoreAdapter(config.store, telemetry)
+      // Fence run writes with this lease. If another worker claimed the run,
+      // the store rejects the write and this drive stops instead of
+      // overwriting the new owner's progress.
+      const fencedStore = createRunStoreAdapter(config.store, telemetry, {
+        leaseOwner,
+      })
+      let leaseLost: RunLeaseLostError | undefined
+      const keepLeaseLoss = (error: unknown): never => {
+        if (error instanceof RunLeaseLostError) leaseLost ??= error
+        throw error
+      }
+      const runStore: typeof fencedStore = {
+        ...fencedStore,
+        setRunState: (runId, state) =>
+          fencedStore.setRunState(runId, state).catch(keepLeaseLoss),
+        appendEvent: (runId, index, event) =>
+          fencedStore.appendEvent(runId, index, event).catch(keepLeaseLoss),
+      }
       const heartbeat = startLeaseHeartbeat(config, telemetry, {
         workflowId: args.workflowId,
         workflowVersion: args.workflow.version,
@@ -804,6 +822,8 @@ async function driveClaimedRun<
               maxEvents: args.maxEvents,
             },
           )
+          // runWorkflow swallows driver errors, so surface a lost lease here.
+          if (leaseLost) throw leaseLost
 
           await syncTimerFromRunState(
             config,

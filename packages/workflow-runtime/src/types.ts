@@ -25,6 +25,18 @@ export type WorkflowRuntimeEventPublisher = (
 
 export type WorkflowExecutionStatus = RunStatus | 'queued'
 
+/** Thrown by a lease-fenced store write when the run lease has another owner
+ *  or none, so a worker that lost its lease cannot overwrite the new owner. */
+export class RunLeaseLostError extends Error {
+  override readonly name = 'RunLeaseLostError'
+  constructor(
+    public readonly runId: RunId,
+    public readonly leaseOwner: LeaseOwner,
+  ) {
+    super(`Run ${runId} lease is no longer held by ${leaseOwner}.`)
+  }
+}
+
 export interface WorkflowLease {
   owner: LeaseOwner
   expiresAt: number
@@ -82,6 +94,8 @@ export interface AppendEventsArgs {
   runId: RunId
   expectedNextIndex: number
   events: ReadonlyArray<WorkflowEvent>
+  /** Append only while this owner holds the run lease. */
+  leaseOwner?: LeaseOwner
 }
 
 export interface AppendEventsResult {
@@ -292,6 +306,8 @@ export interface RunTimeline {
 
 export interface SaveRunStateArgs {
   state: RunState
+  /** Save only while this owner holds the run lease. */
+  leaseOwner?: LeaseOwner
 }
 
 export interface WorkflowRunStoreAdapterStore {

@@ -5,6 +5,7 @@ import type {
   WorkflowTelemetry,
 } from '@tanstack/workflow-core'
 import type {
+  LeaseOwner,
   WorkflowRunStoreAdapter,
   WorkflowRunStoreAdapterStore,
 } from './types'
@@ -12,7 +13,9 @@ import type {
 export function createRunStoreAdapter(
   store: WorkflowRunStoreAdapterStore,
   telemetry?: WorkflowTelemetry,
+  options?: { leaseOwner?: LeaseOwner },
 ): WorkflowRunStoreAdapter {
+  const leaseOwner = options?.leaseOwner
   return {
     getRunState(runId) {
       return traceStoreOperation(telemetry, 'store.load_run_state', () =>
@@ -22,7 +25,7 @@ export function createRunStoreAdapter(
 
     setRunState(_runId: string, state: RunState) {
       return traceStoreOperation(telemetry, 'store.save_run_state', () =>
-        store.saveRunState({ state }),
+        store.saveRunState({ state, leaseOwner }),
       )
     },
 
@@ -42,6 +45,7 @@ export function createRunStoreAdapter(
           runId,
           expectedNextIndex,
           events: [event],
+          leaseOwner,
         }),
       )
     },

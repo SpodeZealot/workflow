@@ -112,6 +112,11 @@ their durable checkpoints. Completed steps are not executed again. Fresh steps
 remain at-least-once operations, so external side effects still need
 idempotency keys.
 
+The runtime passes its lease owner to `saveRunState` and `appendEvents`. If
+another worker has claimed the run, the store rejects the write with
+`RunLeaseLostError` and the original call rejects with that error, so a worker
+that stalled past its lease cannot overwrite the new owner's progress.
+
 ## Live events
 
 Set `publish` on the runtime or an individual runtime call to receive events as

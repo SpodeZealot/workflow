@@ -6,6 +6,7 @@ export {
 export { createRuntimeDriver } from './runtime-driver'
 export { createRunStoreAdapter } from './run-store-adapter'
 export { materializeWorkflowSchedules } from './schedule-materializer'
+export { RunLeaseLostError } from './types'
 export type {
   MaterializedWorkflowSchedule,
   MaterializeWorkflowSchedulesOptions,

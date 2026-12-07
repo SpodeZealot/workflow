@@ -1,4 +1,5 @@
 import { LogConflictError } from '@tanstack/workflow-core'
+import { RunLeaseLostError } from '@tanstack/workflow-runtime'
 import {
   getCloudflareD1TimerFairnessStatements,
   getCloudflareD1WorkflowStoreSchemaStatements,
@@ -22,6 +23,7 @@ import type {
   DeliverSignalArgs,
   DeliverSignalResult,
   HeartbeatRunLeaseArgs,
+  LeaseOwner,
   ListRunsArgs,
   LoadedExecution,
   MarkRunErroredArgs,
@@ -191,7 +193,8 @@ export function createCloudflareD1WorkflowStore(
               created_at,
               updated_at
             )
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            select ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            where ${leaseFence(tables)}
             on conflict (run_id) do update set
               workflow_id = excluded.workflow_id,
               workflow_version = excluded.workflow_version,
@@ -218,6 +221,7 @@ export function createCloudflareD1WorkflowStore(
             encodeJsonOrNull(state.pendingApproval),
             state.createdAt,
             state.updatedAt,
+            ...leaseFenceParams(state.runId, args.leaseOwner),
           ],
         ),
         statement(
@@ -237,7 +241,8 @@ export function createCloudflareD1WorkflowStore(
               created_at,
               updated_at
             )
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            select ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            where ${leaseFence(tables)}
             on conflict (run_id) do update set
               workflow_id = excluded.workflow_id,
               workflow_version = excluded.workflow_version,
@@ -268,9 +273,14 @@ export function createCloudflareD1WorkflowStore(
               : null,
             state.createdAt,
             state.updatedAt,
+            ...leaseFenceParams(state.runId, args.leaseOwner),
           ],
         ),
       ])
+      // The fence skips both writes when another worker holds the lease.
+      if (args.leaseOwner !== undefined) {
+        await assertLeaseOwner(db, tables, state.runId, args.leaseOwner)
+      }
     },
 
     async deleteRun(runId) {
@@ -324,8 +334,9 @@ export function createCloudflareD1WorkflowStore(
 
       let nextIndex = args.expectedNextIndex
       for (const event of args.events) {
+        let inserted: Array<unknown>
         try {
-          await execute(
+          inserted = await query(
             db,
             `
               insert into ${tables.events} (
@@ -336,7 +347,9 @@ export function createCloudflareD1WorkflowStore(
                 event,
                 created_at
               )
-              values (?, ?, ?, ?, ?, ?)
+              select ?, ?, ?, ?, ?, ?
+              where ${leaseFence(tables)}
+              returning event_index
             `,
             [
               args.runId,
@@ -345,6 +358,7 @@ export function createCloudflareD1WorkflowStore(
               getStepId(event) ?? null,
               encodeJson(event),
               event.ts,
+              ...leaseFenceParams(args.runId, args.leaseOwner),
             ],
           )
         } catch {
@@ -355,6 +369,9 @@ export function createCloudflareD1WorkflowStore(
             nextIndex,
           )
           throw new LogConflictError(args.runId, nextIndex, conflict?.event)
+        }
+        if (inserted.length === 0 && args.leaseOwner !== undefined) {
+          throw new RunLeaseLostError(args.runId, args.leaseOwner)
         }
         nextIndex++
       }
@@ -1058,6 +1075,34 @@ function hasBatch(db: CloudflareD1Database): db is CloudflareD1Database & {
   batch: (statements: Array<CloudflareD1PreparedStatement>) => Promise<unknown>
 } {
   return typeof db.batch === 'function'
+}
+
+// SQL condition that holds when no lease owner is given or that owner holds
+// the run lease. Bind it with leaseFenceParams.
+function leaseFence(tables: TableSqls) {
+  return `(? is null or exists (
+    select 1 from ${tables.runs} where run_id = ? and lease_owner = ?
+  ))`
+}
+
+function leaseFenceParams(runId: RunId, leaseOwner: LeaseOwner | undefined) {
+  return [leaseOwner ?? null, runId, leaseOwner ?? null]
+}
+
+async function assertLeaseOwner(
+  db: CloudflareD1Database,
+  tables: TableSqls,
+  runId: RunId,
+  leaseOwner: LeaseOwner,
+) {
+  const rows = await query<{ lease_owner: string | null }>(
+    db,
+    `select lease_owner from ${tables.runs} where run_id = ?`,
+    [runId],
+  )
+  if (rows[0]?.lease_owner !== leaseOwner) {
+    throw new RunLeaseLostError(runId, leaseOwner)
+  }
 }
 
 async function query<TRow>(

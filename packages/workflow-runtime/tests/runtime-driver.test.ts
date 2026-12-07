@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createWorkflow } from '@tanstack/workflow-core'
-import { defineWorkflowRuntime, inMemoryWorkflowExecutionStore } from '../src'
+import {
+  RunLeaseLostError,
+  defineWorkflowRuntime,
+  inMemoryWorkflowExecutionStore,
+} from '../src'
 
 describe('workflow runtime driver', () => {
   it('starts a run through the registry and does not re-execute duplicate run IDs', async () => {
@@ -1495,6 +1499,60 @@ describe('workflow runtime driver', () => {
       run: { output: { value: 1 } },
     })
     expect(executions).toBe(1)
+  })
+
+  it('stops a worker that lost its run lease from overwriting the new owner', async () => {
+    const store = inMemoryWorkflowExecutionStore()
+    const firstStarted = deferred<void>()
+    const releaseFirst = deferred<void>()
+    let firstExecutions = 0
+    let secondExecutions = 0
+    const workflow = createWorkflow({ id: 'lease-lost' }).handler(
+      async (ctx) => {
+        await ctx.step('first', async () => {
+          if (++firstExecutions === 1) {
+            firstStarted.resolve()
+            await releaseFirst.promise
+          }
+          return 'first'
+        })
+        await ctx.step('second', () => ++secondExecutions)
+        return { done: true }
+      },
+    )
+    const runtime = defineWorkflowRuntime({
+      store,
+      workflows: {
+        'lease-lost': { load: async () => workflow },
+      },
+    })
+
+    const stale = runtime.startRun({
+      workflowId: 'lease-lost',
+      runId: 'lease-lost:1',
+      input: {},
+      leaseOwner: 'worker-a',
+      leaseMs: 1_000,
+    })
+    await firstStarted.promise
+
+    // worker-a stalls past its lease, so worker-b recovers and finishes the run.
+    const sweep = await runtime.sweep({
+      now: Date.now() + 2_000,
+      leaseOwner: 'worker-b',
+    })
+    expect(sweep.recovered[0]).toMatchObject({
+      kind: 'completed',
+      run: { status: 'finished', output: { done: true } },
+    })
+
+    releaseFirst.resolve()
+    await expect(stale).rejects.toBeInstanceOf(RunLeaseLostError)
+    expect(await store.loadRun('lease-lost:1')).toMatchObject({
+      status: 'finished',
+      output: { done: true },
+    })
+    expect(secondExecutions).toBe(1)
   })
 
   it('reports not-claimable when another worker owns the run lease', async () => {

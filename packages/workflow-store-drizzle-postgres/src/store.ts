@@ -1,4 +1,5 @@
 import { LogConflictError } from '@tanstack/workflow-core'
+import { RunLeaseLostError } from '@tanstack/workflow-runtime'
 import { sql } from 'drizzle-orm'
 import {
   getDrizzlePostgresTimerFairnessStatements,
@@ -24,6 +25,7 @@ import type {
   DeliverSignalArgs,
   DeliverSignalResult,
   HeartbeatRunLeaseArgs,
+  LeaseOwner,
   ListRunsArgs,
   LoadedExecution,
   MarkRunErroredArgs,
@@ -191,6 +193,8 @@ export function createDrizzlePostgresWorkflowStore(
             created_at = excluded.created_at,
             updated_at = excluded.updated_at
         `)
+        // Lock the run row after run_states, the same order as deleteRun.
+        await assertLeaseOwner(tx, tableSql, state.runId, args.leaseOwner)
         await tx.execute(sql`
           insert into ${tableSql.runs} (
             run_id,
@@ -288,6 +292,7 @@ export function createDrizzlePostgresWorkflowStore(
             for update
           `,
         )
+        await assertLeaseOwner(tx, tableSql, args.runId, args.leaseOwner)
 
         const countRows = await queryRows<{ count: number | string }>(
           tx,
@@ -1015,6 +1020,29 @@ async function insertSignalDelivery(
     `,
   )
   return Boolean(rows[0])
+}
+
+// Locks the run row until the transaction ends, so a claim by another worker
+// cannot land between this check and the write.
+async function assertLeaseOwner(
+  tx: DrizzlePostgresDatabase,
+  tables: TableSqls,
+  runId: RunId,
+  leaseOwner: LeaseOwner | undefined,
+) {
+  if (leaseOwner === undefined) return
+  const rows = await queryRows<{ lease_owner: string | null }>(
+    tx,
+    sql`
+      select lease_owner
+      from ${tables.runs}
+      where run_id = ${runId}
+      for update
+    `,
+  )
+  if (rows[0]?.lease_owner !== leaseOwner) {
+    throw new RunLeaseLostError(runId, leaseOwner)
+  }
 }
 
 async function withTransaction<TResult>(
